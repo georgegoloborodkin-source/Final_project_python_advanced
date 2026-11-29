@@ -2,6 +2,8 @@
 
 A Python command-line project for a fictional shop. It imports a catalogue and daily sales into SQLite, estimates demand with NumPy and compares two replenishment policies. The submitted configuration implements **Extension C, policy tuning**.
 
+Start with `simulate()` in `inventory/simulation.py` to read the main daily loop. The [design note](docs/design_note.md) gives a short reading order from the policy classes to the reports.
+
 ## Reproduce the demonstration
 
 Unzip the project and open a terminal in the `inventory_profitability` folder. Use Python **3.11 or later**. The reference outputs were generated with **Python 3.12.14**, **NumPy 2.3.5** and **SQLite 3.53.1**. NumPy is the only package to install. SQLite, TOML parsing and the test runner come with Python.
@@ -21,7 +23,7 @@ py -3 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Run the following commands. On Windows, use `.\.venv\Scripts\python.exe` in place of `python` if the environment is inactive.
+For a quick run, use `python -m inventory run`. To reproduce the full demonstration, use the commands below in order. On Windows, use `.\.venv\Scripts\python.exe` in place of `python` if the environment is inactive.
 
 ```sh
 python -m inventory --config config/project.toml init

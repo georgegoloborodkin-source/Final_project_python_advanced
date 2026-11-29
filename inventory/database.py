@@ -1,60 +1,29 @@
 """SQLite schema, transactional imports and parameterised analysis queries."""
 
-from contextlib import closing, contextmanager
-from dataclasses import astuple, dataclass
+from collections import namedtuple
 from datetime import date
 import json
 from pathlib import Path
 import sqlite3
-from typing import Iterator
-
 import numpy as np
 
-from .config import Config, SQLITE_MAX_INTEGER
-from .experiment import Experiment
-from .policies import FixedQuantity, OrderUpTo, ReplenishmentPolicy
+from .config import Config, SQLITE_MAX_INTEGER, effective_settings
+from .experiment import Experiment, is_selected
 from .validation import Dataset, Product, ValidationError
 
 
-@dataclass(frozen=True, slots=True)
-class ImportCounts:
-    """Rows inserted on this import and rows previously present unchanged."""
-
-    products_added: int
-    products_unchanged: int
-    sales_added: int
-    sales_unchanged: int
+ImportCounts = namedtuple("ImportCounts", "products_added products_unchanged sales_added sales_unchanged")
+History = namedtuple("History", "start end ranking_start ranking_end by_product by_category best_sellers")
+SavedExperiment = namedtuple("SavedExperiment", "experiment_id run_ids")
 
 
-@dataclass(frozen=True, slots=True)
-class History:
-    """SQL summaries and the windows used for each one."""
-
-    start: date
-    end: date
-    ranking_start: date
-    ranking_end: date
-    by_product: list[sqlite3.Row]
-    by_category: list[sqlite3.Row]
-    best_sellers: list[sqlite3.Row]
-
-
-@dataclass(frozen=True, slots=True)
-class SavedExperiment:
-    """Database identifiers corresponding to the experiment and its runs."""
-
-    experiment_id: int
-    run_ids: tuple[int, ...]
-
-
-@contextmanager
-def connect(path: Path) -> Iterator[sqlite3.Connection]:
-    """Open and close SQLite with foreign-key enforcement enabled."""
+def connect(path: Path) -> sqlite3.Connection:
+    """Open SQLite with named columns and foreign-key checks enabled."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=30)) as connection:
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        yield connection
+    connection = sqlite3.connect(path, timeout=30)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
 
 
 def initialise(connection: sqlite3.Connection) -> None:
@@ -70,7 +39,7 @@ def import_dataset(connection: sqlite3.Connection, dataset: Dataset) -> ImportCo
     can extend the history or catalogue by supplying the required new rows.
     """
     existing_products = {
-        row["product_id"]: Product(*tuple(row))
+        row["product_id"]: Product(*row)
         for row in connection.execute(
             """
             SELECT product_id, name, category, purchase_cost_cents, selling_price_cents, initial_stock
@@ -102,7 +71,7 @@ def import_dataset(connection: sqlite3.Connection, dataset: Dataset) -> ImportCo
             ])
         existing_sales.add(key)
 
-    new_products = [astuple(product) for product in dataset.products if product.product_id not in existing_products]
+    new_products = [product for product in dataset.products if product.product_id not in existing_products]
     new_sales = [
         (product_id, sold_on.isoformat(), count)
         for (sold_on, product_id), count in dataset.sales.items()
@@ -179,7 +148,7 @@ def record_experiment(
     connection: sqlite3.Connection, config: Config, dataset: Dataset, experiment: Experiment
 ) -> SavedExperiment:
     """Save all simulation runs and daily rows together, rolling back on error."""
-    run_ids: list[int] = []
+    run_ids = []
     with connection:
         experiment_id = connection.execute(
             """
@@ -190,13 +159,15 @@ def record_experiment(
             (
                 config.days, dataset.start_date.isoformat(), dataset.end_date.isoformat(), len(dataset.sales),
                 config.seed, np.__version__, "NumPy default_rng / PCG64",
-                json.dumps(config.effective_settings(), sort_keys=True),
+                json.dumps(effective_settings(config), sort_keys=True),
             ),
         ).lastrowid
         for run in experiment.runs:
             shop = run.results.shop
-            total_costs = shop.cost_of_goods_sold_cents + shop.holding_cost_cents + shop.ordering_cost_cents
-            if max(shop.demand, shop.revenue_cents, total_costs, shop.final_stock, shop.outstanding_units) > SQLITE_MAX_INTEGER:
+            total_costs = shop["cost_of_goods_sold_cents"] + shop["holding_cost_cents"] + shop["ordering_cost_cents"]
+            largest_total = max(shop["demand"], shop["revenue_cents"], total_costs,
+                                shop["final_stock"], shop["outstanding_units"])
+            if largest_total > SQLITE_MAX_INTEGER:
                 raise ValueError("simulated totals exceed SQLite's integer range")
             run_id = connection.execute(
                 """
@@ -206,10 +177,8 @@ def record_experiment(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    experiment_id, run.scenario, run.replicate, run.role, run.policy.name,
-                    run.policy.threshold, order_parameter(run.policy), run.seed,
-                    int(run.policy == experiment.selected_policy and run.scenario != "core"
-                        and run.role in ("candidate", "tuned_fixed_quantity")),
+                    experiment_id, run.scenario, run.replicate, run.role, run.policy,
+                    run.threshold, run.amount, run.seed, int(is_selected(run, experiment.selected_policy)),
                 ),
             ).lastrowid
             connection.executemany(
@@ -220,19 +189,10 @@ def record_experiment(
                      holding_cost_cents, ordering_cost_cents)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                ((run_id, *astuple(row)) for row in run.results.daily),
+                [(run_id, *row) for row in run.results.daily],
             )
             run_ids.append(run_id)
     return SavedExperiment(experiment_id, tuple(run_ids))
-
-
-def order_parameter(policy: ReplenishmentPolicy) -> int:
-    """Return the quantity or target for the policy's stored settings."""
-    if isinstance(policy, FixedQuantity):
-        return policy.quantity
-    if isinstance(policy, OrderUpTo):
-        return policy.target
-    raise TypeError(f"unrecognised policy {type(policy).__name__}")
 
 
 def saved_runs(

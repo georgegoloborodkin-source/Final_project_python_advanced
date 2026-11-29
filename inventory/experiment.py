@@ -1,122 +1,103 @@
-"""Run the compulsory comparison and the optional policy-tuning experiment."""
+"""Compare default policies and choose a fixed-quantity setting to evaluate."""
 
-from dataclasses import dataclass
-from itertools import product
-from typing import Sequence
+from collections import namedtuple
 
 import numpy as np
-from numpy.typing import NDArray
 
 from .config import Config
-from .policies import FixedQuantity, OrderUpTo, ReplenishmentPolicy
-from .simulation import Measures, Simulation, generate_demand, simulate
-from .validation import Product
+from .policies import FixedQuantity, OrderUpTo
+from .simulation import add_totals, generate_demand, simulate, zero_totals
 
 DEFAULT_FIXED = "default_fixed_quantity"
 DEFAULT_UP_TO = "default_order_up_to"
 CANDIDATE = "candidate"
 TUNED_FIXED = "tuned_fixed_quantity"
 
-
-@dataclass(frozen=True, slots=True)
-class Run:
-    """One policy applied to one demand replication with a known root seed."""
-
-    scenario: str
-    replicate: int
-    role: str
-    policy: ReplenishmentPolicy
-    seed: int
-    results: Simulation
+Run = namedtuple("Run", "scenario replicate role policy threshold amount seed results")
+Experiment = namedtuple("Experiment", "runs selected_policy")
+RunGroup = namedtuple("RunGroup", "run count by_product shop")
 
 
-@dataclass(frozen=True, slots=True)
-class RunGroup:
-    """Results pooled across replications with the same policy and scenario."""
-
-    scenario: str
-    role: str
-    policy: ReplenishmentPolicy
-    seed: int
-    count: int
-    by_product: dict[str, Measures]
-    shop: Measures
+def _compare(config, products, demand, policies, scenario, replicate, seed):
+    runs = []
+    for role, policy in policies:
+        result = simulate(products, demand, policy, config.holding_cents, config.order_cents)
+        runs.append(Run(scenario, replicate, role, policy.name, policy.threshold, policy.amount, seed, result))
+    return runs
 
 
-@dataclass(frozen=True, slots=True)
-class Experiment:
-    """All core, selection and evaluation runs and the candidate selected."""
-
-    runs: list[Run]
-    selected_policy: FixedQuantity | None
-
-    def groups(self, scenario: str) -> list[RunGroup]:
-        """Pool additive measures across replications for an extension phase."""
-        groups: dict[tuple[str, ReplenishmentPolicy], list[Run]] = {}
-        for run in self.runs:
-            if run.scenario == scenario:
-                groups.setdefault((run.role, run.policy), []).append(run)
-        return [
-            RunGroup(
-                scenario, role, policy, runs[0].seed, len(runs),
-                {
-                    product_id: Measures.combine(run.results.by_product[product_id] for run in runs)
-                    for product_id in runs[0].results.by_product
-                },
-                Measures.combine(run.results.shop for run in runs),
-            )
-            for (role, policy), runs in groups.items()
-        ]
+def _run_phase(config, products, means, policies, scenario, seed, count):
+    runs = []
+    # Each child seed gives one new demand array, shared by the policies in that run.
+    streams = np.random.SeedSequence(seed).spawn(count)
+    for replicate, stream in enumerate(streams, start=1):
+        demand = generate_demand(means, config.days, stream)
+        runs.extend(_compare(config, products, demand, policies, scenario, replicate, seed))
+    return runs
 
 
-def _compare(
-    config: Config,
-    products: Sequence[Product],
-    demand: NDArray[np.int64],
-    policies: Sequence[tuple[str, ReplenishmentPolicy]],
-    scenario: str,
-    replicate: int,
-    seed: int,
-) -> list[Run]:
-    return [
-        Run(
-            scenario, replicate, role, policy, seed,
-            simulate(products, demand, policy, config.holding_cents, config.order_cents),
-        )
-        for role, policy in policies
-    ]
-
-
-def run_experiment(config: Config, products: Sequence[Product], means: Sequence[float]) -> Experiment:
-    """Share one demand array per replication and reserve fresh streams for evaluation."""
-    defaults = (
+def run_experiment(config: Config, products: list | tuple, means: list | tuple) -> Experiment:
+    """Test the defaults, pick a candidate on selection demand, then evaluate it."""
+    defaults = [
         (DEFAULT_FIXED, FixedQuantity(config.fixed_threshold, config.fixed_quantity)),
         (DEFAULT_UP_TO, OrderUpTo(config.up_to_threshold, config.up_to_target)),
-    )
-    core_demand = generate_demand(means, config.days, config.seed)
-    runs = _compare(config, products, core_demand, defaults, "core", 1, config.seed)
+    ]
+    demand = generate_demand(means, config.days, config.seed)
+    runs = _compare(config, products, demand, defaults, "core", 1, config.seed)
     tuning = config.tuning
     if tuning is None:
         return Experiment(runs, None)
 
-    candidates = [FixedQuantity(t, q) for t, q in product(tuning.thresholds, tuning.quantities)]
-    scores = dict.fromkeys(candidates, 0)
-    candidate_policies = [(CANDIDATE, policy) for policy in candidates]
-    selection_streams = np.random.SeedSequence(tuning.selection_seed).spawn(tuning.selection_runs)
-    for replicate, stream in enumerate(selection_streams, start=1):
-        demand = generate_demand(means, config.days, stream)
-        selection = _compare(config, products, demand, candidate_policies, "selection", replicate, tuning.selection_seed)
-        for policy, run in zip(candidates, selection):
-            scores[policy] += run.results.shop.operating_result_cents
-        runs.extend(selection)
+    candidates = []
+    for threshold in tuning.thresholds:
+        for quantity in tuning.quantities:
+            candidates.append((CANDIDATE, FixedQuantity(threshold, quantity)))
 
-    # All candidates have the same number of runs, so comparing sums is exact.
-    selected = min(candidates, key=lambda policy: (-scores[policy], policy.threshold, policy.quantity))
-    evaluation_policies = [(TUNED_FIXED, selected), *defaults]
-    evaluation_streams = np.random.SeedSequence(tuning.evaluation_seed).spawn(tuning.evaluation_runs)
-    for replicate, stream in enumerate(evaluation_streams, start=1):
-        demand = generate_demand(means, config.days, stream)
-        runs.extend(
-            _compare(config, products, demand, evaluation_policies, "evaluation", replicate, tuning.evaluation_seed)
-        )
-    return Experiment(runs, selected)
+    selection = _run_phase(
+        config, products, means, candidates, "selection", tuning.selection_seed, tuning.selection_runs
+    )
+    scores = {}
+    for run in selection:
+        setting = (run.threshold, run.amount)
+        scores[setting] = scores.get(setting, 0) + run.results.shop["operating_result_cents"]
+    # Every setting has the same run count. The largest sum also has the largest mean.
+    # Visit settings in order so a tie keeps the lower threshold and then quantity.
+    selected = min(scores)
+    for setting in sorted(scores):
+        if scores[setting] > scores[selected]:
+            selected = setting
+
+    threshold, quantity = selected
+    evaluation_policies = [(TUNED_FIXED, FixedQuantity(threshold, quantity))] + defaults
+    evaluation = _run_phase(
+        config, products, means, evaluation_policies, "evaluation", tuning.evaluation_seed, tuning.evaluation_runs
+    )
+    return Experiment(runs + selection + evaluation, selected)
+
+
+def group_runs(runs: list, scenario: str) -> list:
+    """Add up replications for each policy setting in one phase."""
+    groups = {}
+    for run in runs:
+        if run.scenario == scenario:
+            key = (run.role, run.threshold, run.amount)
+            if key not in groups:
+                groups[key] = []
+            groups[key].append(run)
+
+    summaries = []
+    for group in groups.values():
+        first = group[0]
+        by_product = {product_id: zero_totals() for product_id in first.results.by_product}
+        shop = zero_totals()
+        for run in group:
+            for product_id, totals in run.results.by_product.items():
+                add_totals(by_product[product_id], totals)
+            add_totals(shop, run.results.shop)
+        summaries.append(RunGroup(first, len(group), by_product, shop))
+    return summaries
+
+
+def is_selected(run: Run, selected: tuple | None) -> bool:
+    """Identify the winning candidate and its evaluation runs."""
+    return run.role in (CANDIDATE, TUNED_FIXED) and (run.threshold, run.amount) == selected

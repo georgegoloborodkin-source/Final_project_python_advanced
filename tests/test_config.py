@@ -2,7 +2,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from inventory.config import ConfigError, load_config
+from inventory.config import ConfigError, effective_settings, load_config
 from tests.fixtures import SAMPLE_CONFIG, write_config
 
 
@@ -10,7 +10,7 @@ class ConfigurationTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
 
     def test_resolves_paths_and_round_trips_effective_settings(self):
         config = load_config(write_config(self.root))
@@ -18,8 +18,8 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(config.files.database, self.root / "working" / "inventory.sqlite")
         self.assertEqual(config.holding_cents, 2)
         self.assertEqual(config.order_cents, 100)
-        self.assertEqual(config.effective_settings()["seed"], 2026)
-        self.assertEqual(config.effective_settings()["tuning"]["evaluation_seed"], 41001)
+        self.assertEqual(effective_settings(config)["seed"], 2026)
+        self.assertEqual(effective_settings(config)["tuning"]["evaluation_seed"], 41001)
 
     def test_rejects_invalid_config_keys_and_values(self):
         cases = [

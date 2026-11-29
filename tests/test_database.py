@@ -1,5 +1,5 @@
 import csv
-from dataclasses import replace
+from contextlib import closing
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -24,7 +24,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_supplied_historical_answers_and_category_join(self):
         dataset = read_dataset(PROJECT / "data" / "products.csv", PROJECT / "data" / "historical_sales.csv")
-        with connect(self.db) as connection:
+        with closing(connect(self.db)) as connection:
             initialise(connection)
             with connection:
                 import_dataset(connection, dataset)
@@ -52,7 +52,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_ranking_filters_range_and_allows_empty_result(self):
         dataset = read_dataset(*write_sample(self.root))
-        with connect(self.db) as connection:
+        with closing(connect(self.db)) as connection:
             initialise(connection)
             with connection:
                 import_dataset(connection, dataset)
@@ -66,7 +66,7 @@ class DatabaseTests(unittest.TestCase):
 
     def test_repeat_imports_keep_row_count_and_totals(self):
         dataset = read_dataset(*write_sample(self.root))
-        with connect(self.db) as connection:
+        with closing(connect(self.db)) as connection:
             initialise(connection)
             with connection:
                 first = import_dataset(connection, dataset)
@@ -82,7 +82,7 @@ class DatabaseTests(unittest.TestCase):
     def test_rejects_changed_records_and_allows_valid_extension(self):
         products, sales = write_sample(self.root)
         dataset = read_dataset(products, sales)
-        with connect(self.db) as connection:
+        with closing(connect(self.db)) as connection:
             initialise(connection)
             with connection:
                 import_dataset(connection, dataset)
@@ -104,12 +104,13 @@ class DatabaseTests(unittest.TestCase):
 
     def test_record_experiment_is_atomic_and_summary_is_sql(self):
         dataset = read_dataset(*write_sample(self.root))
-        config = replace(load_config(PROJECT / "config" / "project.toml"), days=4, extension="", tuning=None)
+        config = load_config(PROJECT / "config" / "project.toml")._replace(days=4, extension="", tuning=None)
         experiment = run_experiment(config, dataset.products, [2.0, 1.0])
         first, second = experiment.runs
-        daily = [replace(second.results.daily[0], units_sold=-1), *second.results.daily[1:]]
-        broken = replace(experiment, runs=[first, replace(second, results=replace(second.results, daily=daily))])
-        with connect(self.db) as connection:
+        daily = [second.results.daily[0]._replace(units_sold=-1), *second.results.daily[1:]]
+        bad_run = second._replace(results=second.results._replace(daily=daily))
+        broken = experiment._replace(runs=[first, bad_run])
+        with closing(connect(self.db)) as connection:
             initialise(connection)
             with connection:
                 import_dataset(connection, dataset)
@@ -123,6 +124,6 @@ class DatabaseTests(unittest.TestCase):
             rows = saved_runs(connection, saved.experiment_id, 2)
             self.assertEqual(len(rows), 2)
             self.assertEqual(rows[0]["run_id"], saved.run_ids[-1])
-            self.assertEqual(rows[0]["operating_result_cents"], second.results.shop.operating_result_cents)
-            self.assertEqual(rows[0]["outstanding_units"], second.results.shop.outstanding_units)
+            self.assertEqual(rows[0]["operating_result_cents"], second.results.shop["operating_result_cents"])
+            self.assertEqual(rows[0]["outstanding_units"], second.results.shop["outstanding_units"])
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])

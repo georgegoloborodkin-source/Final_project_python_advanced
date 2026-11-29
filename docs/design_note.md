@@ -2,13 +2,16 @@
 
 ## Architecture
 
-`cli.py` handles arguments and coordinates the workflow. `config.py` parses and validates TOML into typed settings. `validation.py` checks the two CSVs in memory before the workflow can import their rows. `database.py` sets up SQLite, imports the dataset, runs the historical SQL and saves simulation runs. `simulation.py` creates demand arrays and applies the daily inventory rules. `experiment.py` coordinates the core comparison and the policy-tuning extension. `reporting.py` exports the same results to CSV and a text report. The engine can run in a test without SQLite, files or a terminal.
+1. Read `simulate()` in `simulation.py`. For each product, one list tracks physical stock and another tracks units due tomorrow. The daily loop updates both.
+2. Follow the call to `policy.order(closing)` into `policies.py`. Two short classes give different answers for the same closing stock.
+3. Read `run_experiment()` in `experiment.py`. Nested loops make the threshold and quantity pairs. A dictionary keeps each pair's total operating result.
+4. Follow `cli.py` to see the full command. `config.py` checks the TOML settings, `validation.py` checks the CSVs and `database.py` handles SQLite. The CLI gives the simulator the products and SQL means, then hands the results to `reporting.py`.
 
-A dictionary keyed by `(date, product_id)` holds validated sales. The composite key identifies duplicates and corresponds to the historical sales table’s primary key. A set of known product IDs supports reference checks, and sets of dates support coverage checks. Ordered product tuples and daily-result lists preserve the same order in the demand array, calculations and exports.
+A dictionary keyed by `(date, product_id)` holds validated sales. The tuple key identifies duplicates and corresponds to the historical sales table's primary key. Sets track the dates seen for each product. Named tuples keep records such as `Product` and `DailyResult` in a fixed field order and let us read fields by name. Dictionaries hold totals such as units sold and holding costs. The engine takes products and a demand array directly, so tests can call it with a few made-up days.
 
 ## Policies and cost
 
-Both policies inherit the abstract `ReplenishmentPolicy.order(ending_stock)` interface. `FixedQuantity` requests a fixed quantity below threshold. `OrderUpTo` requests the difference between a target and closing stock below threshold. The same engine receives arrivals, sells stock, records unmet demand, charges holding costs and calls the policy to order. Each positive order for a product incurs the configured fixed fee.
+Both policies inherit their threshold and amount from `ReplenishmentPolicy` and define their own `order(closing_stock)` method. Below threshold, `FixedQuantity` returns the order quantity and `OrderUpTo` returns the stock target minus closing stock. The same engine receives arrivals, sells stock, records unmet demand, charges holding costs and calls the policy. Each positive order for a product incurs the configured fixed fee.
 
 Revenue and cost of goods sold (COGS) use the quantities actually sold. The operating result subtracts holding and ordering costs from gross profit. Integer cents preserve exact sums and allow direct comparisons before rounding. Final on-hand stock is valued at purchase cost. Orders placed on the last day incur a fee and are outstanding until the next morning.
 

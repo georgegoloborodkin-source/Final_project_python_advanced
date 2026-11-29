@@ -15,6 +15,6 @@ The project uses integer cents for exact monetary totals, one simulation loop fo
 
 ## AI-use statement
 
-George used OpenAI Codex to interpret the specification and generate the initial project implementation, tests, documentation and presentation. Codex ran the CLI and checked the generated SQL against the course-provided totals for all eight products. It also verified the simulation against an independently calculated five-day example in which the expected operating result was €18.30, with one unit on hand and four units outstanding. The tests retain both checks so students can repeat them. A generated illustration of a fictional stationery shop appears on the cover slide.
+George used OpenAI Codex to interpret the specification and draft the implementation, tests, documentation and presentation. After George supplied the course outline, Codex simplified the code using ordinary classes, named tuples, dictionaries and explicit loops. Codex checked the SQL against the course-provided totals for all eight products and verified the five-day simulation example by hand. The expected operating result was €18.30, with one unit on hand and four units outstanding. The tests retain both checks so students can repeat them. A generated illustration of a fictional stationery shop appears on the cover slide.
 
 Each student should be able to trace a source row through the SQL, explain the replenishment timing and adapt a policy or test during the individual oral examination.

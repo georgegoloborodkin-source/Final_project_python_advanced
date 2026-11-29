@@ -1,4 +1,4 @@
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 import csv
 from io import StringIO
 import json
@@ -52,7 +52,7 @@ class CommandLineTests(unittest.TestCase):
             daily = list(csv.DictReader(handle))
         self.assertEqual(len(daily), (2 + 9 * 2 + 3 * 2) * 3 * 2)
         self.assertTrue(all(row["outstanding_units"] == "0" for row in daily if row["day"] != "3"))
-        with connect(config.files.database) as connection:
+        with closing(connect(config.files.database)) as connection:
             settings = json.loads(connection.execute("SELECT effective_config_json FROM experiments").fetchone()[0])
             self.assertEqual(settings["days"], 3)
             self.assertEqual(settings["tuning"]["evaluation_seed"], 41001)
