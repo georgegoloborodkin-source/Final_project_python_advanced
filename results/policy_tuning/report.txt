@@ -1,0 +1,98 @@
+SMALL BUSINESS INVENTORY AND PROFITABILITY SIMULATOR
+=====================================================
+Experiment 1  |  60 simulation days  |  242 policy runs
+
+HISTORICAL SALES
+8 products  |  2026-01-01 to 2026-03-31  |  3891 units sold
+Historical revenue 8145.60 EUR.
+
+Best sellers by units  |  2026-01-01 to 2026-03-31
+Rank  Product  Name        Units sold  Revenue (EUR)
+----  -------  ----------  ----------  -------------
+1     P002     Pen         1383        1106.40
+2     P003     Pencil      856         513.60
+3     P001     Notebook    733         1832.50
+4     P004     Folder      377         678.60
+5     P007     Canvas bag  229         1374.00
+
+CORE COMPARISON  /  ONE SHARED DEMAND ARRAY
+Fixed quantity orders 40 units below 20 units.
+Order up to restores stock to 60 units below 20 units.
+All money values are in EUR.
+
+Policy                  Revenue  COGS     Gross profit  Holding  Ordering  Operating
+----------------------  -------  -------  ------------  -------  --------  ---------
+Default fixed quantity  5523.10  2365.50  3157.60       325.40   68.00     2764.20
+Default order up to     5523.10  2365.50  3157.60       354.34   57.00     2746.26
+
+Policy                  Demand  Sold  Lost  Filled   On hand  Stock value  Pending units  Pending orders
+----------------------  ------  ----  ----  -------  -------  -----------  -------------  --------------
+Default fixed quantity  2655    2655  0     100.00%  335      781.50       0              0
+Default order up to     2655    2655  0     100.00%  252      586.10       43             1
+
+POLICY TUNING  /  SELECTION
+Compared 9 fixed-quantity settings on 20 demand replications per setting.
+The objective is the mean shop operating result. Ties favour lower threshold, then smaller order quantity.
+Selected threshold 10 and order quantity 20.
+
+Threshold  Quantity  Mean operating (EUR)  Mean units lost  Selected
+---------  --------  --------------------  ---------------  --------
+10         20        2827.51               60.40            yes
+10         40        2802.70               36.30
+20         20        2764.22               1.30
+20         40        2733.01               0.95
+10         60        2720.09               24.80
+30         20        2665.34               0.00
+20         60        2654.82               0.05
+30         40        2638.19               0.00
+30         60        2574.67               0.00
+
+POLICY TUNING  /  EVALUATION
+20 fresh demand replications per policy. Money is in EUR and counts are per-run means.
+The fulfilment percentage divides all units sold by all demand for that policy.
+
+Policy                  Revenue  COGS     Gross profit  Holding  Ordering  Operating
+----------------------  -------  -------  ------------  -------  --------  ---------
+Tuned fixed quantity    5358.71  2300.36  3058.35       146.09   120.95    2791.30
+Default fixed quantity  5417.32  2323.32  3094.00       326.00   66.00     2702.00
+Default order up to     5417.32  2323.32  3094.00       352.51   57.25     2684.24
+
+Policy                  Demand   Sold     Lost   Filled  On hand  Stock value  Pending units  Pending orders
+----------------------  -------  -------  -----  ------  -------  -----------  -------------  --------------
+Tuned fixed quantity    2594.55  2528.40  66.15  97.45%  114.60   294.14       46.00          2.30
+Default fixed quantity  2594.55  2594.10  0.45   99.98%  269.90   657.29       46.00          1.15
+Default order up to     2594.55  2594.10  0.45   99.98%  296.20   641.64       27.20          0.60
+
+RECOMMENDATION
+Use tuned fixed quantity for this simulated shop and cost model.
+Compared with default fixed quantity, its mean operating result was 89.30 EUR higher and mean lost sales were 65.70 units higher per run.
+Compared with default order up to, its mean operating result was 107.07 EUR higher and mean lost sales were 65.70 units higher per run.
+If fulfilment is the priority, default fixed quantity served 99.98% of demand compared with 97.45% for the profit leader.
+Recommendation uses the highest evaluation mean operating result.
+Ties favour fewer lost units, then ascending role name.
+Differences use unrounded run averages.
+
+Choosing the highest of several noisy scores can reward a candidate that got lucky.
+Fresh evaluation streams measure performance after the candidate selection is fixed.
+Selection root seed 31001. Evaluation root seed 41001.
+
+MODELLING ASSUMPTIONS
+- Historical sales equal demand because the fictional shop had no historical stock shortages.
+- Each product uses its historical daily mean. Poisson draws produce integer counts that vary around that mean.
+- Day 1 starts with the catalogue stock and zero pending orders. A new order arrives the next morning.
+- Unmet demand is lost on the day. Holding cost applies to closing on-hand stock.
+- Holding costs 0.02 EUR per unit per day. Each positive product order costs 1.00 EUR.
+- Final-day orders incur their fee and appear as outstanding orders. They arrive after the simulation horizon.
+- Cost of goods sold (COGS) covers units sold. Closing stock is valued at purchase cost and listed separately.
+
+LIMITATIONS
+- Constant, independent daily means omit seasonality, weekday effects and demand relationships between products.
+- A guaranteed one-day lead time omits supplier delays and order minimums.
+- The operating result omits overheads, purchase timing and other cash-flow effects.
+- The tuned setting is the best of the tested grid on the selection streams. Evaluation remains subject to sampling variation.
+
+REPRODUCIBILITY
+Base seed 2026. NumPy 2.3.5 with default_rng (PCG64).
+Demand columns follow ascending product ID. Extension replications use SeedSequence child streams.
+The database stores the effective configuration and identifies each policy run and replication.
+See policy_comparison.csv for shop and product measures and daily_simulation.csv for stock movements.

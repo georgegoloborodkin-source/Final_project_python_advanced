@@ -1,0 +1,11 @@
+INPUT VALIDATION
+Status  PASSED
+
+Catalogue  8 products
+History    2026-01-01 to 2026-03-31 (90 consecutive days per product)
+Sales      720 product-date rows, including explicit zeros
+
+Products inserted    0
+Products unchanged   8
+Sales inserted       0
+Sales unchanged      720
